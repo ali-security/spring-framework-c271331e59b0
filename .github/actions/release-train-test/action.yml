@@ -1,7 +1,17 @@
 name: Test Release
+inputs:
+  test-filter:
+    description: 'Gradle test task selector; empty runs the full suite'
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
     - name: Test Release
       shell: bash
-      run:  ./gradlew check
+      run: |
+        if [ -n "${{ inputs.test-filter }}" ]; then
+          ./gradlew assemble ${{ inputs.test-filter }}
+        else
+          ./gradlew check
+        fi

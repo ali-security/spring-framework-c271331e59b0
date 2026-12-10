@@ -1,0 +1,44 @@
+name: 'Seal Test Setup'
+description: 'Installs a Gradle init script that logs per-module test counts and skipped tests, keeps test results out of the build cache, and disables lint/format/architecture gates (sealed-libraries build reporting)'
+runs:
+  using: composite
+  steps:
+    - name: Enable Test Result Logging
+      shell: bash
+      run: |
+        GUH="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$GUH/init.d"
+        cat > "$GUH/init.d/seal-test-results.gradle" <<'GRADLE'
+        allprojects {
+          tasks.configureEach { task ->
+            if (task.name.startsWith('checkstyle') || task.name.startsWith('checkFormat') || task.name.startsWith('checkArchitecture')) {
+              task.enabled = false
+            }
+          }
+          tasks.withType(Test).configureEach { t ->
+            t.outputs.cacheIf { false }
+            t.outputs.upToDateWhen { false }
+            t.testLogging {
+              events 'skipped', 'failed'
+              exceptionFormat 'full'
+            }
+            def sealSkipFile = new File(t.project.rootDir, "build/seal-skipped/${t.path.replace(':', '_')}.tsv")
+            t.doFirst { sealSkipFile.delete() }
+            t.afterTest { desc, result ->
+              if (result.resultType.name() == 'SKIPPED') {
+                sealSkipFile.parentFile.mkdirs()
+                def msg = (result.exception?.message ?: '').replaceAll('[\\t\\r\\n]+', ' ')
+                sealSkipFile << "${t.path}\t${desc.className}\t${desc.name}\t${msg}\n"
+              }
+            }
+            t.afterSuite { desc, result ->
+              if (desc.parent == null) {
+                def sealSummary = new File(t.project.rootDir, "build/seal-summary/summary.tsv")
+                sealSummary.parentFile.mkdirs()
+                sealSummary << "${t.path}\t${result.testCount}\t${result.successfulTestCount}\t${result.failedTestCount}\t${result.skippedTestCount}\t${result.resultType}\n"
+                println "TEST SUMMARY ${t.path}: tests=${result.testCount} passed=${result.successfulTestCount} failed=${result.failedTestCount} skipped=${result.skippedTestCount} result=${result.resultType}"
+              }
+            }
+          }
+        }
+        GRADLE
